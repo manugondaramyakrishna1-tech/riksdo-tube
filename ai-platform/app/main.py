@@ -95,11 +95,11 @@ def create_app(engine: ChatEngine | None = None, api_key: str | None = None) -> 
     async def capabilities(request: Request):
         payload = all_capabilities(bool(request.app.state.api_key) and (request.app.state.chat_enabled or bool(request.app.state.chat_worker_url)))
         if request.app.state.chat_worker_url:
-            payload["chat"]["worker_configured"] = True
-            payload["chat"]["health"] = "unknown"
+            payload["chat"]["worker_configured"] = bool(request.app.state.chat_worker_token)
+            payload["chat"]["health"] = "not_configured" if not request.app.state.chat_worker_token else "unknown"
         async with httpx.AsyncClient(timeout=min(WORKER_TIMEOUT_SECONDS, 3.0)) as client:
-            if request.app.state.chat_worker_url:
-                headers = {"Authorization": f"Bearer {request.app.state.chat_worker_token}"} if request.app.state.chat_worker_token else {}
+            if request.app.state.chat_worker_url and request.app.state.chat_worker_token:
+                headers = {"Authorization": f"Bearer {request.app.state.chat_worker_token}"}
                 try:
                     chat_response = await client.get(f"{request.app.state.chat_worker_url.rstrip('/')}/health", headers=headers)
                     if chat_response.is_success:
@@ -152,7 +152,9 @@ def create_app(engine: ChatEngine | None = None, api_key: str | None = None) -> 
         if body.model not in (active.model_id, "riksdo-chat"):
             raise HTTPException(status_code=400, detail=f"Unsupported model. Use {active.model_id}.")
         if request.app.state.chat_worker_url:
-            headers = {"Authorization": f"Bearer {request.app.state.chat_worker_token}"} if request.app.state.chat_worker_token else {}
+            if not request.app.state.chat_worker_token:
+                raise HTTPException(status_code=503, detail="Qwen chat worker token is not configured")
+            headers = {"Authorization": f"Bearer {request.app.state.chat_worker_token}"}
             try:
                 async with httpx.AsyncClient(timeout=120.0) as client:
                     upstream = await client.post(

@@ -160,8 +160,9 @@ private fun RiksdoApp() {
             try {
                 val guestEmail = authPreferences.getString("guest_email", null)
                     ?: "guest-${java.util.UUID.randomUUID()}@guest.riksdo.app"
-                val guestPassword = authPreferences.getString("guest_password", null)
-                    ?: "${java.util.UUID.randomUUID()}-${java.util.UUID.randomUUID()}"
+                val savedGuestPassword = authPreferences.getString("guest_password", null)
+                val guestPassword = savedGuestPassword?.takeIf { it.length <= 72 }
+                    ?: "${java.util.UUID.randomUUID()}-${java.util.UUID.randomUUID().toString().take(24)}"
                 authPreferences.edit()
                     .putString("guest_email", guestEmail)
                     .putString("guest_password", guestPassword)

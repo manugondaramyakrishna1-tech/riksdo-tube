@@ -24,11 +24,19 @@ jobs:
             ai-platform/requirements.txt
             ai-platform/test-requirements.txt
             ai-platform/video-model/worker-requirements.txt
-      - name: Install test dependencies
+      - name: Install CPU-only PyTorch
         run: |
           python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Install AI platform and test dependencies
+        run: |
+          python -m pip install -r ai-platform/requirements.txt
           python -m pip install -r ai-platform/test-requirements.txt
           python -m pip install -r ai-platform/video-model/worker-requirements.txt
+      - name: Verify test imports
+        run: |
+          python -c "import torch; print('PyTorch:', torch.__version__)"
+          python -c "import edge_tts; print('edge-tts import: OK')"
       - name: Run AI gateway and video worker tests
         env:
           PYTHONPATH: ai-platform

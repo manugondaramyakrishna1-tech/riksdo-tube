@@ -60,6 +60,10 @@ services:
         generateValue: true
       - key: RIKSDO_CHAT_ENABLED
         value: "false"
+      - key: RIKSDO_CHAT_WORKER_URL
+        sync: false
+      - key: RIKSDO_CHAT_WORKER_URL_TOKEN
+        sync: false
       - key: AGNES_API_KEY
         sync: false
       - key: RIKSDO_VIDEO_WORKER_URL

@@ -23,9 +23,13 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
-          cache-dependency-path: ai-platform/test-requirements.txt
-      - name: Install test dependencies
-        run: pip install -r test-requirements.txt
+          cache-dependency-path: |
+            ai-platform/requirements.txt
+            ai-platform/test-requirements.txt
+      - name: Install application and test dependencies
+        run: pip install -r requirements.txt -r test-requirements.txt
+      - name: Verify required application imports
+        run: python -c "import edge_tts, fastapi, httpx, pytest; print('Application and test dependencies OK')"
       - name: Run API tests
         run: pytest -q
       - name: Build lightweight hosted-video gateway image

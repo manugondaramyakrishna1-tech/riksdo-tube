@@ -52,6 +52,17 @@ RIKSDO controls its original model architecture, training code, checkpoint forma
 
 The current Android phone and free CPU-only Render service cannot train or run a cinematic video diffusion model. Do not claim real prompt-to-video is available until a trained self-hosted model worker is deployed and a real generation has been verified. The RIKSDO-owned worker path does not route prompts to external hosted inference. The optional Agnes endpoint is an explicit cloud-provider route and must be enabled with a server-side key.
 
+## Separate Qwen chat worker
+
+The lightweight Render gateway can proxy chat requests to a separately operated Qwen runtime without installing PyTorch or model weights on the gateway. Configure these two variables privately on the Render AI gateway:
+
+- `RIKSDO_CHAT_WORKER_URL`: base HTTPS URL of the Qwen runtime.
+- `RIKSDO_CHAT_WORKER_URL_TOKEN`: bearer token matching the Qwen runtime's server-side `RIKSDO_AI_API_KEY`.
+
+The worker must run this repository's full `ai-platform/Dockerfile` image on suitable compute, with `RIKSDO_CHAT_ENABLED=true` and `RIKSDO_AI_API_KEY` set to the same private token. The gateway forwards the OpenAI-compatible chat request and checks the worker's `/health` endpoint for `model_loaded=true`. Do not expose the worker token in Android, Git, logs, or chat. The gateway's own `RIKSDO_CHAT_ENABLED=false` setting remains safe: a configured worker enables proxying without enabling local model loading on Render.
+
+This change provides the gateway integration only. Chat remains unavailable until a real Qwen worker is deployed, its model finishes loading, and the capability health reports healthy. A free Colab session or quick tunnel is temporary and is not a reliable always-on production worker.
+
 ## Render deployment
 
 The Render Blueprint includes a CPU-only RIKSDO gateway and backend. The separate video worker Dockerfile requires a CUDA-capable GPU host and persistent storage. Do not deploy it to the existing CPU-only Render service. Sync the Blueprint in Render after pushing to main; a GitHub commit alone does not prove deployment.

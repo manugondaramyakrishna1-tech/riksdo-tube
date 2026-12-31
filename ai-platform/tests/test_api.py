@@ -295,3 +295,70 @@ def test_paid_cloud_video_generation_is_blocked_without_provider_call(monkeypatc
 def test_paid_cloud_video_job_polling_is_disabled():
     response = client.get("/v1/gpu/video/jobs/old_job_123", headers=AUTH)
     assert response.status_code == 410
+
+
+def test_chat_forwards_to_authenticated_qwen_worker(monkeypatch):
+    observed = {}
+
+    class WorkerResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return {"object": "chat.completion", "choices": [{"message": {"content": "Qwen worker response"}}]}
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def post(self, url, **kwargs):
+            observed["url"] = url
+            observed["headers"] = kwargs["headers"]
+            observed["json"] = kwargs["json"]
+            return WorkerResponse()
+
+    monkeypatch.setenv("RIKSDO_CHAT_ENABLED", "false")
+    monkeypatch.setenv("RIKSDO_CHAT_WORKER_URL", "https://qwen-worker.example")
+    monkeypatch.setenv("RIKSDO_CHAT_WORKER_URL_TOKEN", "private-worker-token")
+    monkeypatch.setattr("app.main.httpx.AsyncClient", FakeAsyncClient)
+    gateway = TestClient(create_app(FakeEngine(), api_key=API_KEY))
+    response = gateway.post(
+        "/v1/chat/completions",
+        headers=AUTH,
+        json={"messages": [{"role": "user", "content": "hello"}], "max_tokens": 24},
+    )
+    assert response.status_code == 200
+    assert response.json()["choices"][0]["message"]["content"] == "Qwen worker response"
+    assert observed["url"] == "https://qwen-worker.example/v1/chat/completions"
+    assert observed["headers"]["Authorization"] == "Bearer private-worker-token"
+    assert observed["json"]["max_tokens"] == 24
+
+
+def test_chat_worker_health_is_reported(monkeypatch):
+    class HealthyWorker:
+        is_success = True
+        def json(self):
+            return {"status": "ok", "model_loaded": True}
+
+    class FakeAsyncClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def get(self, url, **kwargs):
+            if url == "https://qwen-worker.example/health":
+                return HealthyWorker()
+            return HealthyWorker()
+
+    monkeypatch.setenv("RIKSDO_CHAT_ENABLED", "false")
+    monkeypatch.setenv("RIKSDO_CHAT_WORKER_URL", "https://qwen-worker.example")
+    monkeypatch.setenv("RIKSDO_CHAT_WORKER_URL_TOKEN", "private-worker-token")
+    monkeypatch.setattr("app.main.httpx.AsyncClient", FakeAsyncClient)
+    gateway = TestClient(create_app(FakeEngine(), api_key=API_KEY))
+    payload = gateway.get("/capabilities").json()
+    assert payload["chat"]["status"] == "configured"
+    assert payload["chat"]["health"] == "healthy"

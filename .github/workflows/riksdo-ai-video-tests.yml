@@ -33,10 +33,15 @@ jobs:
           python -m pip install -r ai-platform/requirements.txt
           python -m pip install -r ai-platform/test-requirements.txt
           python -m pip install -r ai-platform/video-model/worker-requirements.txt
+          # Reinstall gateway runtime dependencies after worker requirements so
+          # test imports use the packages required by ai-platform/app.
+          python -m pip install "edge-tts>=7.2.0,<8.0.0" "gradio-client>=1.0.0,<2.0.0" "python-multipart>=0.0.20,<1.0.0"
       - name: Verify test imports
         run: |
           python -c "import torch; print('PyTorch:', torch.__version__)"
           python -c "import edge_tts; print('edge-tts import: OK')"
+          python -c "import gradio_client; print('gradio-client import: OK')"
+          python -c "import multipart; print('python-multipart import: OK')"
       - name: Run AI gateway and video worker tests
         env:
           PYTHONPATH: ai-platform

@@ -31,7 +31,6 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -58,6 +57,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import retrofit2.HttpException
+import com.riksdo.tube.data.AuthRequest
 import com.riksdo.tube.data.AiCapabilitiesResponse
 import com.riksdo.tube.data.CreateVideoJobRequest
 import com.riksdo.tube.data.RiksdoApiClient
@@ -150,19 +150,45 @@ private fun RiksdoApp() {
         )
     }
     var authToken by remember { mutableStateOf(authPreferences.getString("access_token", null)) }
-    LaunchedEffect(authToken) { RiksdoApiClient.authToken = authToken }
+    var guestBootstrapAttempt by remember { mutableStateOf(0) }
+    var guestBootstrapMessage by remember { mutableStateOf("Starting RIKSDO…") }
+
+    LaunchedEffect(authToken, guestBootstrapAttempt) {
+        RiksdoApiClient.authToken = authToken
+        if (authToken == null) {
+            guestBootstrapMessage = "Preparing your private guest workspace…"
+            try {
+                val guestEmail = authPreferences.getString("guest_email", null)
+                    ?: "guest-${java.util.UUID.randomUUID()}@guest.riksdo.app"
+                val guestPassword = authPreferences.getString("guest_password", null)
+                    ?: "${java.util.UUID.randomUUID()}-${java.util.UUID.randomUUID()}"
+                authPreferences.edit()
+                    .putString("guest_email", guestEmail)
+                    .putString("guest_password", guestPassword)
+                    .apply()
+                val session = RiksdoApiClient.service.register(AuthRequest(guestEmail, guestPassword))
+                authPreferences.edit().putString("access_token", session.token).apply()
+                authToken = session.token
+            } catch (_: Exception) {
+                guestBootstrapMessage = "RIKSDO could not connect. Check your internet connection and retry."
+            }
+        }
+    }
 
     if (authToken == null) {
         Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
             Column(
-                modifier = Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(listOf(Color(0xFF17162C), Ink, Color(0xFF080A12)))
-                ),
-                verticalArrangement = Arrangement.Center
+                modifier = Modifier.fillMaxSize()
+                    .background(Brush.verticalGradient(listOf(Color(0xFF17162C), Ink, Color(0xFF080A12))))
+                    .padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                AuthScreen { token ->
-                    authPreferences.edit().putString("access_token", token).apply()
-                    authToken = token
+                Text("RIKSDO AI", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                Text(guestBootstrapMessage, color = Muted, fontSize = 14.sp)
+                if (guestBootstrapMessage.startsWith("RIKSDO could not connect")) {
+                    Spacer(Modifier.height(16.dp))
+                    OutlinedButton(onClick = { guestBootstrapAttempt++ }) { Text("Retry") }
                 }
             }
         }
@@ -255,15 +281,7 @@ private fun RiksdoApp() {
         ) {
             AppHeader(
                 onHome = { screen = AppScreen.HOME },
-                onHistory = { screen = AppScreen.HISTORY; refreshHistory() },
-                onLogout = {
-                    scope.launch {
-                        try { RiksdoApiClient.service.logout() } catch (_: Exception) { }
-                        authPreferences.edit().remove("access_token").apply()
-                        RiksdoApiClient.authToken = null
-                        authToken = null
-                    }
-                }
+                onHistory = { screen = AppScreen.HISTORY; refreshHistory() }
             )
             Column(
                 modifier = Modifier
@@ -421,7 +439,7 @@ private fun RiksdoApp() {
 }
 
 @Composable
-private fun AppHeader(onHome: () -> Unit, onHistory: () -> Unit, onLogout: () -> Unit) {
+private fun AppHeader(onHome: () -> Unit, onHistory: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -452,13 +470,6 @@ private fun AppHeader(onHome: () -> Unit, onHistory: () -> Unit, onLogout: () ->
             TextButton(onClick = onHistory) {
                 androidx.compose.material3.Icon(Icons.Default.History, contentDescription = null, tint = Cyan)
                 Text("History", color = Color.White, fontSize = 12.sp)
-            }
-            IconButton(onClick = onLogout) {
-                androidx.compose.material3.Icon(
-                    Icons.Default.Logout,
-                    contentDescription = "Sign out",
-                    tint = Muted
-                )
             }
         }
     }

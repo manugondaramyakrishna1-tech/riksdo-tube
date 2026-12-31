@@ -166,7 +166,18 @@ private fun RiksdoApp() {
                     .putString("guest_email", guestEmail)
                     .putString("guest_password", guestPassword)
                     .apply()
-                val session = RiksdoApiClient.service.register(AuthRequest(guestEmail, guestPassword))
+                val guestRequest = AuthRequest(guestEmail, guestPassword)
+                val session = try {
+                    RiksdoApiClient.service.register(guestRequest)
+                } catch (error: HttpException) {
+                    // Registration may already have succeeded before the app was closed.
+                    // Reuse the locally stored guest credentials instead of failing on HTTP 409.
+                    if (error.code() == 409) {
+                        RiksdoApiClient.service.login(guestRequest)
+                    } else {
+                        throw error
+                    }
+                }
                 authPreferences.edit().putString("access_token", session.token).apply()
                 authToken = session.token
             } catch (_: Exception) {

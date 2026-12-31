@@ -65,6 +65,8 @@ def create_app(engine: ChatEngine | None = None, api_key: str | None = None) -> 
     app.state.engine = engine or QwenChatEngine(MODEL_ID)
     app.state.api_key = api_key if api_key is not None else os.getenv("RIKSDO_AI_API_KEY", "")
     app.state.chat_enabled = os.getenv("RIKSDO_CHAT_ENABLED", "true").strip().lower() in {"1", "true", "yes", "on"}
+    app.state.chat_worker_url = os.getenv("RIKSDO_CHAT_WORKER_URL", "").strip()
+    app.state.chat_worker_token = os.getenv("RIKSDO_CHAT_WORKER_URL_TOKEN", "").strip()
 
     def authorize(request: Request, allow_anonymous_video_test: bool = False) -> None:
         # Temporary, explicitly opt-in test mode for the self-hosted text-to-video path.
@@ -91,8 +93,22 @@ def create_app(engine: ChatEngine | None = None, api_key: str | None = None) -> 
 
     @app.get("/capabilities")
     async def capabilities(request: Request):
-        payload = all_capabilities(bool(request.app.state.api_key) and request.app.state.chat_enabled)
+        payload = all_capabilities(bool(request.app.state.api_key) and (request.app.state.chat_enabled or bool(request.app.state.chat_worker_url)))
+        if request.app.state.chat_worker_url:
+            payload["chat"]["worker_configured"] = True
+            payload["chat"]["health"] = "unknown"
         async with httpx.AsyncClient(timeout=min(WORKER_TIMEOUT_SECONDS, 3.0)) as client:
+            if request.app.state.chat_worker_url:
+                headers = {"Authorization": f"Bearer {request.app.state.chat_worker_token}"} if request.app.state.chat_worker_token else {}
+                try:
+                    chat_response = await client.get(f"{request.app.state.chat_worker_url.rstrip('/')}/health", headers=headers)
+                    if chat_response.is_success:
+                        chat_health = chat_response.json()
+                        payload["chat"]["health"] = "healthy" if chat_health.get("model_loaded") is True or chat_health.get("status") == "ready" else "not_ready"
+                    else:
+                        payload["chat"]["health"] = "unhealthy"
+                except (httpx.HTTPError, ValueError):
+                    payload["chat"]["health"] = "unreachable"
             async def probe(modality: str):
                 if modality == "text_to_video" and use_hf_spaces_video():
                     token = os.getenv("HF_TOKEN", "").strip()
@@ -132,11 +148,30 @@ def create_app(engine: ChatEngine | None = None, api_key: str | None = None) -> 
     @app.post("/v1/chat/completions")
     async def chat(body: ChatCompletionRequest, request: Request):
         authorize(request)
-        if not request.app.state.chat_enabled:
-            raise HTTPException(status_code=503, detail="Chat inference is disabled on this lightweight video gateway")
         active = request.app.state.engine
         if body.model not in (active.model_id, "riksdo-chat"):
             raise HTTPException(status_code=400, detail=f"Unsupported model. Use {active.model_id}.")
+        if request.app.state.chat_worker_url:
+            headers = {"Authorization": f"Bearer {request.app.state.chat_worker_token}"} if request.app.state.chat_worker_token else {}
+            try:
+                async with httpx.AsyncClient(timeout=120.0) as client:
+                    upstream = await client.post(
+                        f"{request.app.state.chat_worker_url.rstrip('/')}/v1/chat/completions",
+                        json=body.model_dump(),
+                        headers=headers,
+                    )
+                    upstream.raise_for_status()
+                    return upstream.json()
+            except httpx.TimeoutException as exc:
+                raise HTTPException(status_code=504, detail="Qwen chat worker timed out") from exc
+            except httpx.HTTPStatusError as exc:
+                logger.warning("Qwen chat worker returned HTTP %s", exc.response.status_code)
+                raise HTTPException(status_code=502, detail="Qwen chat worker rejected or failed the request") from exc
+            except (httpx.HTTPError, ValueError) as exc:
+                logger.exception("Qwen chat worker request failed")
+                raise HTTPException(status_code=503, detail="Qwen chat worker is unreachable or returned invalid JSON") from exc
+        if not request.app.state.chat_enabled:
+            raise HTTPException(status_code=503, detail="Chat inference is disabled; connect a Qwen chat worker")
         messages = [{"role": item.role, "content": item.content} for item in body.messages]
         try:
             answer = await asyncio.to_thread(active.generate, messages, body.max_tokens, body.temperature)
